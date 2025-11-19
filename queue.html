@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name='viewport' content='width=device-width, initial-scale=1.0'>
+    <title>Smart Queue System - Remote Token Booking</title>
+    <style>
+        /* CSS STYLES - KEPT THE SAME AS YOUR ORIGINAL CODE */
+        body { 
+            font-family: 'Inter', sans-serif; 
+            background-color: #f4f7f6; 
+            color: #333; 
+            margin: 0; 
+            padding: 20px; 
+            text-align: center; 
+        }
+        .container { 
+            max-width: 400px; 
+            margin: 0 auto; 
+            background: #ffffff; 
+            padding: 25px; 
+            border-radius: 12px; 
+            box-shadow: 0 8px 16px rgba(0,0,0,0.1); 
+        }
+        h1 { 
+            color: #007bff; 
+            margin-bottom: 20px; 
+            font-size: 1.8em; 
+        }
+        .data-card { 
+            background: #e9f5ff; 
+            padding: 15px; 
+            margin-bottom: 15px; 
+            border-radius: 8px; 
+            border-left: 5px solid #007bff; 
+        }
+        .label { 
+            font-size: 0.9em; 
+            color: #555; 
+            display: block; 
+            margin-bottom: 5px; 
+        }
+        .value { 
+            font-size: 2em; 
+            font-weight: bold; 
+            color: #0056b3; 
+        }
+        .wait-time .value { 
+            color: #dc3545; 
+        }
+        .issued-tokens .value { 
+            color: #28a745; 
+        }
+        button { 
+            background-color: #007bff; 
+            color: white; 
+            padding: 12px 25px; 
+            border: none; 
+            border-radius: 8px; 
+            cursor: pointer; 
+            font-size: 1.1em; 
+            transition: background-color 0.3s; 
+            width: 100%; 
+            margin-top: 20px; 
+            box-shadow: 0 4px #0056b3; 
+        }
+        button:hover { 
+            background-color: #0056b3; 
+        }
+        button:active { 
+            background-color: #004085; 
+            box-shadow: 0 2px #004085; 
+            transform: translateY(2px); 
+        }
+        form { 
+            padding-top: 15px; 
+            border-top: 1px solid #ddd; 
+            margin-top: 20px; 
+        }
+        input[type='text'] { 
+            width: 100%; 
+            padding: 10px; 
+            margin: 8px 0; 
+            box-sizing: border-box; 
+            border: 1px solid #ccc; 
+            border-radius: 4px; 
+        }
+        .close-btn { 
+            background-color: #6c757d; 
+            box-shadow: 0 4px #5a6268; 
+            margin-top: 10px; 
+        }
+        .close-btn:hover { 
+            background-color: #5a6268; 
+        }
+        .token-message {
+            background: #d4edda;
+            color: #155724;
+            padding: 15px;
+            border-radius: 8px;
+            margin-top: 20px;
+            display: none;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div class='container'>
+        <h1>Smart Queue Status</h1>
+
+        <div class='data-card'><span class='label'>Current Token Serviced</span><div class='value' id="currentToken">Loading...</div></div>
+        <div class='data-card issued-tokens'><span class='label'>Total Tokens Issued</span><div class='value' id="totalIssued">Loading...</div></div>
+        <div class='data-card wait-time'><span class='label'>Estimated Wait Time</span><div class='value' id="waitTime">Loading...</div></div>
+        
+        <button id="showFormButton" onclick="toggleForm(true)">Create New Token</button>
+
+        <form id='bookingForm' onsubmit="generateToken(event)" style="display: none;">
+            <input type='text' id="firstName" placeholder='First Name' required>
+            <input type='text' id="lastName" placeholder='Last Name' required>
+            <button type='submit'>Generate My Token</button>
+            <button type='button' class='close-btn' onclick='toggleForm(false)'>Cancel</button>
+        </form>
+
+        <div class="token-message" id="message"></div>
+
+    </div>
+
+    <script>
+        // --- THINGSPEAK CONFIGURATION ---
+        const CHANNEL_ID = '3166416';
+        const READ_API_KEY = 'H1H2ILL9U3G0N1I3';
+        const WRITE_API_KEY = 'M29KUGVJ175NIRS2'; // WARNING: Use with caution on public web pages
+
+        // --- ELEMENTS ---
+        const currentTokenEl = document.getElementById('currentToken');
+        const totalIssuedEl = document.getElementById('totalIssued');
+        const waitTimeEl = document.getElementById('waitTime');
+        const bookingForm = document.getElementById('bookingForm');
+        const showFormButton = document.getElementById('showFormButton');
+        const messageEl = document.getElementById('message');
+        const firstNameInput = document.getElementById('firstName');
+        const lastNameInput = document.getElementById('lastName');
+
+        let nextTicketNumber = 1; // Local cache for the next number
+
+        /**
+         * Reads the current state from ThingSpeak to update the status panel.
+         */
+        async function updateStatus() {
+            try {
+                // Read Field 1 (Current Token), Field 3 (Wait Time), Field 4 (Next Ticket Number)
+                const url = `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds/last.json?api_key=${READ_API_KEY}&results=1`;
+                const response = await fetch(url);
+                const data = await response.json();
+
+                if (data && data.field1) {
+                    // Update Status Cards
+                    currentTokenEl.textContent = data.field1 || 'NONE';
+                    waitTimeEl.textContent = `${data.field3 || 0} min`;
+
+                    // Cache the next ticket number for the booking process
+                    nextTicketNumber = parseInt(data.field4) || 1;
+                    totalIssuedEl.textContent = nextTicketNumber - 1;
+                } else {
+                    console.error("Failed to read ThingSpeak data or channel is empty.");
+                }
+            } catch (error) {
+                console.error("Error fetching ThingSpeak status:", error);
+            }
+        }
+
+        /**
+         * Toggles the visibility of the booking form.
+         */
+        function toggleForm(show) {
+            if (show) {
+                bookingForm.style.display = 'block';
+                showFormButton.style.display = 'none';
+                messageEl.style.display = 'none';
+                firstNameInput.value = '';
+                lastNameInput.value = '';
+            } else {
+                bookingForm.style.display = 'none';
+                showFormButton.style.display = 'block';
+            }
+        }
+
+        /**
+         * Handles the token generation submission.
+         */
+        async function generateToken(event) {
+            event.preventDefault();
+            
+            const firstName = firstNameInput.value.toLowerCase().replace(/[^a-z0-9]/g, '');
+            const lastName = lastNameInput.value.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+            if (!firstName || !lastName) return;
+
+            // 1. Format the new ticket number (e.g., 1 -> 001)
+            const formattedTicket = nextTicketNumber.toString().padStart(3, '0');
+            const uniqueID = `${firstName}_${lastName}_${formattedTicket}`;
+            
+            // 2. Read the current queue string (Field 2) before writing
+            const readUrl = `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds/last.json?api_key=${READ_API_KEY}&fields=2,3`;
+            const readResponse = await fetch(readUrl);
+            const readData = await readResponse.json();
+
+            let oldQueueString = readData.field2 || "";
+            let oldWaitTime = parseInt(readData.field3) || 0;
+
+            // 3. Prepare the new values
+            const newQueueString = oldQueueString ? `${oldQueueString},${uniqueID}` : uniqueID;
+            const newWaitTime = oldWaitTime + 5;
+            const newNextTicketNumber = nextTicketNumber + 1;
+
+            // 4. Construct the Write API URL
+            const writeUrl = `https://api.thingspeak.com/update?api_key=${WRITE_API_KEY}` +
+                             `&field2=${newQueueString}` + // Token Queue
+                             `&field3=${newWaitTime}` +    // Wait Time (+5 min)
+                             `&field4=${newNextTicketNumber}`; // Next Ticket Number (+1)
+                             
+            // ThingSpeak automatically URL-encodes the field values when writing from a GET request.
+
+            try {
+                const writeResponse = await fetch(writeUrl);
+                const result = await writeResponse.text();
+
+                if (parseInt(result) > 0) {
+                    messageEl.style.display = 'block';
+                    messageEl.className = 'token-message';
+                    messageEl.innerHTML = `✅ **Token Issued!**<br>Your ID: <span style="color:#007bff; font-size:1.2em;">${uniqueID}</span><br>Wait Time: ${newWaitTime} min`;
+                    
+                    // Update status on the page
+                    updateStatus(); 
+                } else {
+                    throw new Error(`ThingSpeak Write Failed (Error Code: ${result})`);
+                }
+            } catch (error) {
+                console.error("Error writing to ThingSpeak:", error);
+                messageEl.className = 'token-message wait-time';
+                messageEl.innerHTML = `❌ **Error:** Could not generate token. Please try again.`;
+            }
+            toggleForm(false); // Hide the form after submission
+        }
+
+        // Initial load and set interval for status updates
+        updateStatus();
+        setInterval(updateStatus, 10000); // Update status every 10 seconds
+    </script>
+</body>
+</html>
